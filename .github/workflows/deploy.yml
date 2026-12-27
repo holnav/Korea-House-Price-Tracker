@@ -14,6 +14,8 @@ permissions:
 
 concurrency:
   group: pages
+  # 새로 올린 내용이 있으면 돌고 있던 수집을 멈추고 그것부터 배포한다
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 jobs:
   deploy:
@@ -34,7 +36,8 @@ jobs:
       - name: 최근 거래 수집
         env:
           DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
-        run: python scripts/collect.py --minutes 70
+        # 파일을 올렸을 때는 최근 거래만 받아 빨리 배포하고, 과거 자료는 매일 새벽에 채운다
+        run: python scripts/collect.py ${{ github.event_name == 'push' && '--months 5' || '--minutes 60' }}
 
       # 새로 거래된 단지의 땅 모양. 실패해도 가격 갱신은 계속한다
       - name: 단지 위치 수집

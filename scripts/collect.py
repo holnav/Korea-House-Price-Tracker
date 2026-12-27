@@ -9,14 +9,13 @@
 월말에서 90일이 지난 뒤 받은 달은 확정으로 보고 다시 받지 않는다(신고 기한 30일 + 취소 반영 여유).
 """
 import argparse
+import http.client
 import json
 import shutil
 import sys
 import threading
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -73,9 +72,26 @@ class Client:
     def __init__(self, key, api):
         self.key, self.api, self.calls = key, api, 0
         self.lock = threading.Lock()
+        self.local = threading.local()  # 스레드마다 연결 하나를 계속 쓴다
+
+    def get(self, path):
+        """(상태 코드, 본문). 해외에서는 연결을 새로 맺는 시간이 조회 시간보다 길어서 연결을 유지한다."""
+        link = getattr(self.local, "link", None)
+        if link is None:
+            base = urllib.parse.urlsplit(BASE)
+            kind = http.client.HTTPSConnection if base.scheme == "https" else http.client.HTTPConnection
+            link = self.local.link = kind(base.netloc, timeout=30)
+        try:
+            link.request("GET", path)
+            response = link.getresponse()
+            return response.status, response.read()
+        except (OSError, http.client.HTTPException):
+            link.close()
+            self.local.link = None
+            raise
 
     def page(self, sgg, ym, no):
-        url = BASE + APIS[self.api] + "?" + urllib.parse.urlencode({
+        path = urllib.parse.urlsplit(BASE).path + APIS[self.api] + "?" + urllib.parse.urlencode({
             "serviceKey": self.key, "LAWD_CD": sgg, "DEAL_YMD": ym, "pageNo": no, "numOfRows": PAGE})
         error = ""
         for attempt in range(4):
@@ -84,17 +100,17 @@ class Client:
             with self.lock:
                 self.calls += 1
             try:
-                with urllib.request.urlopen(url, timeout=30) as r:
-                    return parse(r.read())
-            except urllib.error.HTTPError as e:
-                if e.code == 429:
-                    raise QuotaOver("오늘 호출 한도를 다 썼습니다.") from None
-                if e.code in (401, 403):
-                    raise NotAllowed(f"인증키를 쓸 수 없습니다 (HTTP {e.code}).") from None
-                error = f"HTTP {e.code}"
-            except (OSError, ET.ParseError, RuntimeError) as e:
+                status, body = self.get(path)
+                if status == 429:
+                    raise QuotaOver("오늘 호출 한도를 다 썼습니다.")
+                if status in (401, 403):
+                    raise NotAllowed(f"인증키를 쓸 수 없습니다 (HTTP {status}).")
+                if status == 200:
+                    return parse(body)
+                error = f"HTTP {status}"
+            except (OSError, http.client.HTTPException, ET.ParseError, RuntimeError) as e:
                 # 주소에 키가 들어 있으므로 예외 원문에서 키를 지운다
-                error = str(e).replace(self.key, "***")
+                error = (str(e) or type(e).__name__).replace(self.key, "***")
         raise RuntimeError(f"{sgg} {ym} 조회 실패: {error}")
 
     def month(self, sgg, ym):
@@ -166,7 +182,7 @@ def main():
     try:
         client = Client(key, choose_api(key, month_add(this, -2)))
         print(f"{client.api} API 사용")
-        with ThreadPoolExecutor(4) as pool:
+        with ThreadPoolExecutor(8) as pool:
             for ym in todo:
                 # 이미 오늘 받은 달은 건너뛴다
                 if manifest.get(ym) == today.isoformat() and (TRADES / f"{ym}.csv.gz").exists():
