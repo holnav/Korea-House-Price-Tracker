@@ -31,6 +31,7 @@ APIS = {
 CACHE = ROOT / ".cache"
 KST = timezone(timedelta(hours=9))
 PAGE = 1000
+PER_SECOND = 15  # 초당 호출 제한에 걸리지 않을 속도
 ENOUGH = 12  # 한도에 걸려도 최근 이만큼이 있으면 사이트를 만들 수 있으므로 정상 종료한다
 
 
@@ -72,6 +73,7 @@ class Client:
     def __init__(self, key, api):
         self.key, self.api, self.calls = key, api, 0
         self.lock = threading.Lock()
+        self.turn = 0.0  # 다음 호출을 해도 되는 시각
         self.local = threading.local()  # 스레드마다 연결 하나를 계속 쓴다
 
     def get(self, path):
@@ -99,9 +101,14 @@ class Client:
                 time.sleep(2 ** attempt)
             with self.lock:
                 self.calls += 1
+                self.turn = max(self.turn + 1 / PER_SECOND, time.monotonic())
+                wait = self.turn - time.monotonic()
+            time.sleep(max(0, wait))
             try:
                 status, body = self.get(path)
                 if status == 429:
+                    if b"PER_SECOND" in body:  # 잠깐 쉬었다가 다시 부르면 된다
+                        raise RuntimeError("초당 호출 제한")
                     raise QuotaOver("오늘 호출 한도를 다 썼습니다.")
                 if status in (401, 403):
                     raise NotAllowed(f"인증키를 쓸 수 없습니다 (HTTP {status}).")
