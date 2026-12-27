@@ -12,6 +12,7 @@
 지역이나 단지를 골랐을 때 그 부분만 불러온다.
 growth/{개월}.json 은 그만큼 전과 견준 지역별 상승률로, 평균 기간마다 한 줄이다. 값의 순서는 regions.json의
 전국·시도·시·시군구·읍면동 순서와 같고(코드가 같은 시와 시군구는 한 번만) 0.1% 단위 정수, 빈칸은 거래 부족이다.
+peak.json 은 같은 순서로, 지금 평균이 가장 높았던 때의 평균보다 얼마나 낮은지를 평균 기간마다 한 줄씩 담는다.
 """
 import argparse
 import hashlib
@@ -62,6 +63,21 @@ def write_growth(gap):
                 line.append(str(round((now / old - 1) * 1000)))
         lines.append(",".join(line))
     return dump(OUT / "growth" / f"{gap}.json", lines)
+
+
+def peak_line(period):
+    """평균 기간이 period개월일 때, 지금 평균이 자료가 있는 기간의 가장 높은 평균보다 얼마나 낮은지(0.1% 단위)."""
+    months, line = shared["months"], []
+    for sums in shared["sums"]:
+        best = now = None
+        if sums is not None:
+            for end in range(period, months + 1):
+                a, b = sums[end], sums[end - period]
+                now = (a[1] - b[1]) / (a[0] - b[0]) if a[2] - b[2] >= MIN_GROWTH else None
+                if now is not None and (best is None or now > best):
+                    best = now
+        line.append("" if now is None else str(round((now / best - 1) * 1000)))
+    return ",".join(line)
 
 
 def running_sums(series, months):
@@ -178,6 +194,7 @@ def main():
     shared.update(sums=[running_sums(by_code[c], count) if c in by_code else None for c in order])
     with context.Pool() as pool:
         size += sum(pool.imap_unordered(write_growth, range(1, count)))
+        size += dump(OUT / "peak.json", pool.map(peak_line, range(1, min(RECENT, count) + 1)))
 
     sgg_of = {e[0]: e[2] for e in regions["emd"]}
     by_sido, by_sgg = defaultdict(dict), defaultdict(dict)

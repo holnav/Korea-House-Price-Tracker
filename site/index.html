@@ -35,7 +35,7 @@
       </fieldset>
       <label class="chk" id="splitwrap" hidden><input type="checkbox" id="split"> 일반구 나누기</label>
       <label class="sel">지도 색
-        <select id="metric"><option value="price">평당가</option><option value="growth">상승률</option></select>
+        <select id="metric"><option value="price">평당가</option><option value="growth">상승률</option><option value="peak">고점 대비</option></select>
       </label>
       <label class="sel" id="gapwrap" hidden><input id="gap" type="number" min="1" step="1" inputmode="numeric" aria-label="상승률을 계산할 개월 수">개월간 <span id="gapmax"></span></label>
       <fieldset class="seg" id="basis"><legend>평수 기준</legend>
@@ -43,7 +43,7 @@
         <label title="전용률 75%로 환산한 추정값"><input type="radio" name="basis" value="gross"><span>공급(추정)</span></label>
       </fieldset>
       <label class="sel">평균 기간
-        최근 <input id="period" type="number" min="1" max="24" step="1" value="6" inputmode="numeric" aria-label="평균을 낼 개월 수, 1부터 24까지">개월
+        최근 <input id="period" type="number" min="1" max="24" step="1" value="3" inputmode="numeric" aria-label="평균을 낼 개월 수, 1부터 24까지">개월
       </label>
       <button type="button" class="reset" id="reset" title="지도, 색, 기간, 사이드바 크기를 처음 상태로 되돌립니다">기본값으로</button>
     </div>

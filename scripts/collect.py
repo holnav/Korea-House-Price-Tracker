@@ -142,6 +142,7 @@ def collect_month(client, ym, codes, pool):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--months", type=int, default=999)
+    ap.add_argument("--minutes", type=float, default=0, help="이 시간이 지나면 받던 달까지만 받고 멈춘다(0이면 제한 없음)")
     args = ap.parse_args()
 
     codes = [s[0] for s in load_regions()["sgg"]]
@@ -161,7 +162,7 @@ def main():
     wanted = [ym for i in range(args.months) if (ym := month_add(this, -i)) >= START]
     todo = [ym for ym in wanted if not settled(ym, manifest)]
     print(f"받을 달 {len(todo)}개, 시군구 {len(codes)}개 (약 {len(todo) * len(codes):,}회 호출)")
-    client = None
+    started = time.monotonic()
     try:
         client = Client(key, choose_api(key, month_add(this, -2)))
         print(f"{client.api} API 사용")
@@ -170,6 +171,8 @@ def main():
                 # 이미 오늘 받은 달은 건너뛴다
                 if manifest.get(ym) == today.isoformat() and (TRADES / f"{ym}.csv.gz").exists():
                     continue
+                if args.minutes and time.monotonic() - started > args.minutes * 60:
+                    raise QuotaOver(f"정해 둔 {args.minutes:g}분이 지났습니다.")
                 rows = collect_month(client, ym, codes, pool)
                 write_month(TRADES / f"{ym}.csv.gz", rows)
                 manifest[ym] = today.isoformat()

@@ -133,6 +133,8 @@ thead th { color: var(--ink2); font-size: 13px; }
 .legend .nd { align-items: center; gap: 6px; margin-top: 4px; }
 .legend .nd i { width: 14px; }
 .legend .none { border: 1px solid var(--axis); }
+.legend.peak i:not(.none) { width: 46px; }
+.legend.peak .ticks span { width: 48px; }
 .legend.growth i:not(.none) { width: 32px; }
 .legend.growth .ticks span { width: 34px; }
 

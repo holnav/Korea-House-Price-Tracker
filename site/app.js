@@ -8,12 +8,12 @@ const APT_ZOOM = 13;          // 단지는 이만큼 확대했을 때부터 그�
 const $ = (id) => document.getElementById(id);
 
 const saved = (() => { try { return JSON.parse(localStorage.getItem("hpt")) || {}; } catch { return {}; } })();
-const DEFAULTS = { basis: "net", period: 6, range: 36, metric: "price", gap: 12, side: 408 };
+const DEFAULTS = { basis: "net", period: 3, range: 36, metric: "price", gap: 12, side: 408 };
 const valid = {
   basis: (v) => ["net", "gross"].includes(v),
   period: (v) => Number.isInteger(v) && v >= 1 && v <= MAX_PERIOD,
   range: (v) => [12, 36, 60, 120, 999].includes(v) || (/^\d{6}$/.test(v?.from) && /^\d{6}$/.test(v?.to)),   // 개월 수 또는 {from, to}
-  metric: (v) => ["price", "growth"].includes(v),
+  metric: (v) => ["price", "growth", "peak"].includes(v),
   gap: (v) => Number.isInteger(v) && v >= 1 && v <= 600,   // 몇 개월 전과 견줄지
   side: (v) => Number.isFinite(v),
 };
@@ -104,6 +104,22 @@ function aptGrowth(series, gap) {
   const now = stat(series, len - k, len), old = stat(series, len - gap - k, len - gap);
   return now.linked >= MIN_GROWTH && old.linked >= MIN_GROWTH ? (now.unit / old.unit - 1) * 100 : null;
 }
+/** 고점 대비: 지금 평균이, 같은 길이로 낸 평균 가운데 가장 높았던 때보다 얼마나 낮은지. {g: %, end: 고점이 끝나는 달} */
+const loadPeak = async () => ((await load("prices/peak.json"))[state.period - 1] || "").split(",");
+function peakOf(series) {
+  const len = meta.months.length, k = state.period, sums = [[0, 0, 0]];
+  for (let m = 0, i = 0; m < len; m++) {
+    const [n, sum, linked] = sums[m];
+    if (series[i] === m) { sums.push([n + series[i + 1], sum + series[i + 1] * series[i + 2], linked + series[i + 3]]); i += 4; } else sums.push([n, sum, linked]);
+  }
+  let best = null, now = null, end = 0;
+  for (let e = k; e <= len; e++) {
+    const a = sums[e], b = sums[e - k];
+    now = a[2] - b[2] >= MIN_GROWTH ? (a[1] - b[1]) / (a[0] - b[0]) : null;
+    if (now != null && (best == null || now > best)) { best = now; end = e; }
+  }
+  return now == null ? null : { g: (now / best - 1) * 100, end };
+}
 const signed = (g) => (g == null ? "거래 부족" : `${g > 0 ? "+" : g < 0 ? "−" : ""}${Math.abs(g).toFixed(1)}%`);
 
 // ---------- 표기 ----------
@@ -183,13 +199,13 @@ function decode(topo, level) {
 
 function readColors() {
   const set = (name, n) => Array.from({ length: n }, (_, i) => css(`--${name}${i}`));
-  colors = { price: set("r", 6), growth: set("d", 8), flat: css("--flat"), edge: css("--edge"), ink: css("--ink") };
+  colors = { price: set("r", 6), growth: set("d", 8), peak: set("d", 5), flat: css("--flat"), edge: css("--edge"), ink: css("--ink") };
 }
 /**
  * 색 구간은 시군구 분포로 정해 지역 단위가 함께 쓴다. 단위를 바꿔도 같은 색은 같은 값이다.
  * 단지 평당가는 한 동네 안에서 비교할 수 있도록 화면에 보이는 단지의 분포로 정한다.
  */
-let localBreaks = false, growthTable = [];
+let localBreaks = false, changeTable = [];   // changeTable: 지역별 상승률 또는 고점 대비
 async function computeBreaks() {
   localBreaks = false;
   if (state.metric === "price") {
@@ -202,33 +218,34 @@ async function computeBreaks() {
     const unit = cut[4] - cut[0] >= 800 ? 100 : 10;
     breaks = cut.map((u) => Math.round(u / unit) * unit);
   } else {
-    growthTable = await loadGrowth(gapNow());
-    const v = Object.keys(nation.sgg).map((c) => pickGrowth(growthTable, regions.get(c))).filter((g) => g != null).map(Math.abs).sort((a, b) => a - b);
+    const peak = state.metric === "peak";
+    changeTable = peak ? await loadPeak() : await loadGrowth(gapNow());
+    const v = Object.keys(nation.sgg).map((c) => pickGrowth(changeTable, regions.get(c))).filter((g) => g != null).map(Math.abs).sort((a, b) => a - b);
     // 0을 경계로 오르면 빨강, 내리면 파랑. 정도는 밝기 네 단계로 나눈다.
     const top = (v[Math.floor(v.length * 0.85)] || 3) / 3;
     const k = [0.5, 1, 2, 3, 4, 5, 6, 8, 10, 15, 20, 30, 50].find((x) => x >= top) || 100;
-    breaks = [-3, -2, -1, 0, 1, 2, 3].map((n) => n * k);
+    breaks = (peak ? [-3, -2, -1, 0] : [-3, -2, -1, 0, 1, 2, 3]).map((n) => n * k);
   }
 }
-const valueOf = (it) => (state.metric === "price" ? recent(it.series).unit : it.growth());
+const valueOf = (it) => (state.metric === "price" ? recent(it.series).unit : it.change());
 const lineWeight = () => (drawn.level !== "emd" ? 1 : map.getZoom() >= 11 ? 1 : map.getZoom() >= 9 ? 0.5 : 0.15);   // 멀리서 볼 때 선이 색을 덮지 않게
 const fillOf = (v) => (v == null ? colors.edge
   : state.metric === "growth" && Math.abs(v) < 0.05 ? colors.flat   // 0.0%로 보이는 값은 오른 것도 내린 것도 아니다
-  : colors[state.metric][breaks.filter((b) => v >= b).length]);
+  : colors[state.metric][breaks.filter((b) => (state.metric === "peak" && b === 0 ? v > -0.05 : v >= b)).length]);
 const style = (v) => ({ color: colors.edge, weight: lineWeight(), opacity: 0.9,
-  fillColor: fillOf(v), fillOpacity: v == null ? 0 : state.metric === "growth" ? 0.8 : 0.72 });
+  fillColor: fillOf(v), fillOpacity: v == null ? 0 : state.metric === "price" ? 0.72 : 0.8 });
 map.on("zoomend", () => { if (drawn.level === "emd") { const w = lineWeight(); for (const p of shapes.values()) p.setStyle({ weight: w }); } });
 const shownLevel = () => (state.level === "city" && state.split ? "sgg" : state.level);
 
-/** it = {key, rings, title, series, growth(), go} */
+/** it = {key, rings, title, series, change(), go} */
 function addShape(it) {
   if (shapes.has(it.key)) return;
   const p = L.polygon(it.rings, style(valueOf(it)));
   p.item = it;
   p.bindTooltip(() => {
     const s = recent(it.series), price = `${perPyeong(s.unit)}${s.unit == null ? "" : " /평"}`;
-    const lead = state.metric === "price" ? price : `${gapName(gapNow())}간 ${signed(it.growth())}`;
-    return el("div", {}, el("b", {}, lead), it.title, state.metric === "growth" ? ` · ${price}` : "", s.n ? ` · ${num.format(s.n)}건` : "");
+    const lead = state.metric === "price" ? price : state.metric === "growth" ? `${gapName(gapNow())}간 ${signed(it.change())}` : peakText(it.change());
+    return el("div", {}, el("b", {}, lead), it.title, state.metric === "price" ? "" : ` · ${price}`, s.n ? ` · ${num.format(s.n)}건` : "");
   }, { sticky: true, direction: "top", offset: [0, -8] });
   p.on("click", () => select({ ...it.go }, { move: false }).catch(fail));
   p.on("mouseover", () => p.setStyle(valueOf(it) == null ? { fillOpacity: 0.35 } : { fillOpacity: 0.95 }));
@@ -239,11 +256,14 @@ function addShape(it) {
 function addRegions(pairs, seriesOf) {
   for (const [code, rings] of pairs) {
     addShape({ key: code, rings, title: fullName(regions.get(code)), series: seriesOf[code] || [],
-      growth: () => pickGrowth(growthTable, regions.get(code)), go: { type: "region", code } });
+      change: () => pickGrowth(changeTable, regions.get(code)), go: { type: "region", code } });
   }
 }
 
 // ---------- 단지 땅 모양 ----------
+const peakText = (g) => (g == null ? "거래 부족" : g > -0.05 ? "지금이 고점" : `고점보다 ${signed(g)}`);
+/** 지금 고른 색 기준(상승률 또는 고점 대비)의 값 */
+const aptChange = (series) => (state.metric === "peak" ? peakOf(series)?.g ?? null : aptGrowth(series, gapNow()));
 const hasAptGeo = (sgg) => meta.aptGeo.includes(sgg);
 function aptRings(geo, row) {
   return (geo[row[6]] || []).map((a) => {
@@ -257,7 +277,7 @@ const aptKey = (sgg, id) => `${sgg}/${id}`;
 const boxBounds = (b) => [[b[0], b[1]], [b[2], b[3]]];
 let drawn = { level: "", metric: "" }, drawing = 0;
 async function draw() {
-  const level = shownLevel(), growth = state.metric === "growth", job = ++drawing;
+  const level = shownLevel(), full = state.metric !== "price", job = ++drawing;
   const stale = () => job !== drawing;
   const near = level !== "apt" || map.getZoom() >= APT_ZOOM;
   $("hint").hidden = near;
@@ -267,13 +287,13 @@ async function draw() {
   const view = map.getBounds();
   if (level === "apt" && near) {
     await Promise.all(meta.aptGeo.filter((sgg) => view.intersects(boxBounds(regions.get(sgg).box))).map(async (sgg) => {
-      const [geo, rows, hist] = await Promise.all([load(`geo/apt/${sgg}.json`), load(`prices/apt/${sgg}.json`), growth && load(`prices/hist/apt/${sgg}.json`)]);
+      const [geo, rows, hist] = await Promise.all([load(`geo/apt/${sgg}.json`), load(`prices/apt/${sgg}.json`), full && load(`prices/hist/apt/${sgg}.json`)]);
       if (stale()) return;
       // 같은 땅에 옛 단지와 새 단지가 겹치면 최근에 거래된 쪽이 위에 오게 한다
       for (const row of [...rows].sort((a, b) => (a[5].at(-4) ?? -1) - (b[5].at(-4) ?? -1))) {
         const rings = aptRings(geo, row);
         if (rings.length) addShape({ key: aptKey(sgg, row[0]), rings, title: `${row[1]} (${row[3]})`, series: row[5],
-          growth: () => aptGrowth(hist?.[row[0]] || [], gapNow()), go: { type: "apt", sgg, id: row[0] } });
+          change: () => aptChange(hist?.[row[0]] || []), go: { type: "apt", sgg, id: row[0] } });
       }
     }));
   } else if (level === "emd") {
@@ -308,13 +328,13 @@ function comparedMonths(gap) {
 async function restyle() {
   await computeBreaks();
   if (drawn.metric === state.metric) for (const p of shapes.values()) p.setStyle(style(valueOf(p.item)));
-  const ramp = colors[state.metric], growth = state.metric === "growth";
+  const ramp = colors[state.metric], { metric } = state;
   const nd = el("i", { className: "none" });
   $("legend").className = `legend ${state.metric}`;
-  $("legend").replaceChildren(growth ? `${gapName(gapNow())}간 상승률(%) · ${comparedMonths(gapNow())}` : `평당가(만원, ${state.basis === "net" ? "전용" : "공급 추정"})${localBreaks ? " · 보이는 단지끼리 비교" : ""}`,
+  $("legend").replaceChildren(metric === "growth" ? `${gapName(gapNow())}간 상승률(%) · ${comparedMonths(gapNow())}` : metric === "peak" ? `고점 대비(%) · ${ym(meta.months[0])} 이후 고점` : `평당가(만원, ${state.basis === "net" ? "전용" : "공급 추정"})${localBreaks ? " · 보이는 단지끼리 비교" : ""}`,
     el("div", {}, ...ramp.map((c) => { const i = el("i"); i.style.background = c; return i; })),
-    el("div", { className: "ticks" }, ...breaks.map((b) => el("span", {}, growth && b > 0 ? `+${b}` : num.format(b)))),
-    el("div", { className: "nd" }, nd, growth ? "거래 부족" : "거래 없음"));
+    el("div", { className: "ticks" }, ...breaks.map((b) => el("span", {}, metric === "growth" && b > 0 ? `+${b}` : metric === "peak" && b === 0 ? "고점" : num.format(b)))),
+    el("div", { className: "nd" }, nd, metric === "price" ? "거래 없음" : "거래 부족"));
 }
 map.on("moveend", () => { if (meta && (drawn.level === "emd" || drawn.level === "apt")) draw().catch(fail); });
 
@@ -369,6 +389,7 @@ async function renderPanel(top) {
 
   const now = recent(series);
   const gap = state.metric === "growth" ? gapNow() : 12;
+  const peak = peakOf(series);
   const change = isApt ? aptGrowth(series, gap) : pickGrowth(table, region);
   const crumbs = lineage(region).slice(0, isApt ? undefined : -1);
 
@@ -389,6 +410,11 @@ async function renderPanel(top) {
       el("p", { className: "facts" }, `최근 ${state.period}개월 `, el("b", {}, `${num.format(now.n)}건`), " 평균",
         change != null && ` · ${gapName(gap)} 전보다 `, change != null && el("b", {}, Math.abs(change) < 0.05 ? "변동 없음" : `${change > 0 ? "▲" : "▼"} ${Math.abs(change).toFixed(1)}%`)));
     if (change != null) parts.push(el("p", { className: "sub" }, `${comparedMonths(gap)}의 평균 평당가를 비교했습니다.`));
+    if (peak) {
+      const a = meta.months[peak.end - state.period], b = meta.months[peak.end - 1], short = (m) => `${m.slice(2, 4)}.${+m.slice(4)}`;
+      parts.push(el("p", { className: "facts" }, peak.g > -0.05 ? `${state.period}개월 평균으로는 ${ym(meta.months[0])} 이후 지금이 가장 높습니다.` : `고점(${a === b ? short(a) : `${short(a)}~${short(b)}`})보다 `,
+        peak.g > -0.05 ? "" : el("b", {}, `▼ ${Math.abs(peak.g).toFixed(1)}%`)));
+    }
     if (now.n < FEW) parts.push(el("p", { className: "note" }, `거래가 ${now.n}건뿐이라 평균이 실제 시세와 다를 수 있습니다.`));
     if (state.period <= meta.open.length) parts.push(el("p", { className: "note" }, "신고가 아직 들어오는 중인 달만으로 낸 평균이라 앞으로 바뀔 수 있습니다."));
     parts.push(calculator(now.unit));
@@ -418,25 +444,26 @@ function calculator(unit) {
 }
 
 async function childList(region) {
-  const growth = state.metric === "growth", n = gapNow();
+  const { metric } = state, moved = metric !== "price", n = gapNow();
   let title, rows;
   if (region.level === "emd") {
     const sgg = region.parent.code;
-    const [apts, hist] = await Promise.all([load(`prices/apt/${sgg}.json`), growth && load(`prices/hist/apt/${sgg}.json`)]);
+    const [apts, hist] = await Promise.all([load(`prices/apt/${sgg}.json`), moved && load(`prices/hist/apt/${sgg}.json`)]);
     title = "아파트 단지";
     rows = apts.filter((a) => a[2] === region.code).map((a) => ({ name: a[1], sub: a[4] ? `${a[4]}년 준공` : a[3], s: recent(a[5]),
-      g: growth ? aptGrowth(hist[a[0]] || [], n) : null, go: { type: "apt", sgg, id: a[0] } }));
+      g: moved ? aptChange(hist[a[0]] || []) : null, go: { type: "apt", sgg, id: a[0] } }));
   } else {
     title = "하위 지역";
-    const table = growth ? await loadGrowth(n) : null;
+    const table = !moved ? null : metric === "peak" ? await loadPeak() : await loadGrowth(n);
     rows = await Promise.all(region.kids.map(async (r) => ({ name: r.name, s: recent(await regionSeries(r)),
-      g: growth ? pickGrowth(table, r) : null, go: { type: "region", code: r.code } })));
+      g: moved ? pickGrowth(table, r) : null, go: { type: "region", code: r.code } })));
   }
   if (!rows.length) return region.level === "emd" ? [el("h3", {}, title), el("p", { className: "muted" }, "거래된 아파트 단지가 없습니다.")] : null;
-  const rank = (r) => (growth ? r.g : r.s.unit) ?? -Infinity;
+  // 고점 대비는 많이 내린 곳부터, 나머지는 높은 곳부터
+  const rank = (r) => (moved ? (metric === "peak" && r.g != null ? -r.g : r.g) : r.s.unit) ?? -Infinity;
   rows.sort((a, b) => rank(b) - rank(a) || (b.s.unit ?? 0) - (a.s.unit ?? 0));
   const ul = el("ul", { className: "list" });
-  const figures = (r) => (growth ? [signed(r.g), perPyeong(r.s.unit)] : [perPyeong(r.s.unit), r.s.n ? `${num.format(r.s.n)}건` : `최근 ${state.period}개월`]);
+  const figures = (r) => (moved ? [metric === "peak" && r.g > -0.05 && r.g != null ? "고점" : signed(r.g), perPyeong(r.s.unit)] : [perPyeong(r.s.unit), r.s.n ? `${num.format(r.s.n)}건` : `최근 ${state.period}개월`]);
   const show = (from, to) => ul.append(...rows.slice(from, to).map((r) => {
     const [main, small] = figures(r);
     return el("li", {}, el("button", { type: "button", onclick: () => select(r.go).catch(fail) },
@@ -444,7 +471,7 @@ async function childList(region) {
   }));
   show(0, 20);
   const more = rows.length > 20 && el("button", { type: "button", className: "more", onclick: () => { show(20); more.remove(); } }, `${num.format(rows.length - 20)}곳 더 보기`);
-  return [el("h3", {}, `${title} ${num.format(rows.length)}곳 `, el("span", { className: "muted", style: "font-weight:400" }, growth ? `${gapName(n)}간 상승률 높은 순` : "평당가 높은 순")), ul, more];
+  return [el("h3", {}, `${title} ${num.format(rows.length)}곳 `, el("span", { className: "muted", style: "font-weight:400" }, metric === "growth" ? `${gapName(n)}간 상승률 높은 순` : metric === "peak" ? "고점보다 많이 내린 순" : "평당가 높은 순")), ul, more];
 }
 
 // ---------- 그래프 ----------
