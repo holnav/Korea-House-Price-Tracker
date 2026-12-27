@@ -199,7 +199,7 @@ function decode(topo, level) {
 
 function readColors() {
   const set = (name, n) => Array.from({ length: n }, (_, i) => css(`--${name}${i}`));
-  colors = { price: set("r", 6), growth: set("d", 8), peak: set("d", 5), flat: css("--flat"), edge: css("--edge"), ink: css("--ink") };
+  colors = { price: set("r", 6), growth: set("d", 8), peak: set("d", 5), flat: css("--flat"), edge: css("--edge"), ink: css("--ink"), none: css("--none"), noneEdge: css("--none-edge") };
 }
 /**
  * 색 구간은 시군구 분포로 정해 지역 단위가 함께 쓴다. 단위를 바꿔도 같은 색은 같은 값이다.
@@ -229,11 +229,12 @@ async function computeBreaks() {
 }
 const valueOf = (it) => (state.metric === "price" ? recent(it.series).unit : it.change());
 const lineWeight = () => (drawn.level !== "emd" ? 1 : map.getZoom() >= 11 ? 1 : map.getZoom() >= 9 ? 0.5 : 0.15);   // 멀리서 볼 때 선이 색을 덮지 않게
-const fillOf = (v) => (v == null ? colors.edge
+const fillOf = (v) => (v == null ? colors.none
   : state.metric === "growth" && Math.abs(v) < 0.05 ? colors.flat   // 0.0%로 보이는 값은 오른 것도 내린 것도 아니다
   : colors[state.metric][breaks.filter((b) => (state.metric === "peak" && b === 0 ? v > -0.05 : v >= b)).length]);
-const style = (v) => ({ color: colors.edge, weight: lineWeight(), opacity: 0.9,
-  fillColor: fillOf(v), fillOpacity: v == null ? 0 : state.metric === "price" ? 0.72 : 0.8 });
+// 값이 없는 곳도 어디에 있는지 보이고 누를 수 있게 회색으로 칠한다
+const style = (v) => ({ color: v == null && drawn.level === "apt" ? colors.noneEdge : colors.edge, weight: lineWeight(), opacity: 0.9,
+  fillColor: fillOf(v), fillOpacity: v == null ? 0.32 : state.metric === "price" ? 0.72 : 0.8 });
 map.on("zoomend", () => { if (drawn.level === "emd") { const w = lineWeight(); for (const p of shapes.values()) p.setStyle({ weight: w }); } });
 const shownLevel = () => (state.level === "city" && state.split ? "sgg" : state.level);
 
@@ -248,7 +249,7 @@ function addShape(it) {
     return el("div", {}, el("b", {}, lead), it.title, state.metric === "price" ? "" : ` · ${price}`, s.n ? ` · ${num.format(s.n)}건` : "");
   }, { sticky: true, direction: "top", offset: [0, -8] });
   p.on("click", () => select({ ...it.go }, { move: false }).catch(fail));
-  p.on("mouseover", () => p.setStyle(valueOf(it) == null ? { fillOpacity: 0.35 } : { fillOpacity: 0.95 }));
+  p.on("mouseover", () => p.setStyle(valueOf(it) == null ? { fillOpacity: 0.55 } : { fillOpacity: 0.95 }));
   p.on("mouseout", () => p.setStyle(style(valueOf(it))));
   shapes.set(it.key, p);
   layer.addLayer(p);
@@ -307,7 +308,7 @@ async function draw() {
     if (!stale()) addRegions(decode(topo, level), nation[level]);
   }
   if (stale()) return;
-  if (state.metric === "price" && (level === "apt" || localBreaks)) await restyle();
+  if (level === "apt" || styledApt) await restyle();   // 단지 단위는 색 구간과 범례가 달라서, 들어가고 나올 때 새로 맞춘다
   drawOutline();
 }
 function drawOutline() {
@@ -325,7 +326,9 @@ function comparedMonths(gap) {
   return canCompare(gap) ? `${part(len - gap)} → ${part(len)}` : "자료 부족";
 }
 /** 색 기준이나 기간이 바뀌었을 때 구간·색·범례를 새로 맞춘다 */
+let styledApt = false;
 async function restyle() {
+  styledApt = drawn.level === "apt";
   await computeBreaks();
   if (drawn.metric === state.metric) for (const p of shapes.values()) p.setStyle(style(valueOf(p.item)));
   const ramp = colors[state.metric], { metric } = state;
@@ -334,7 +337,7 @@ async function restyle() {
   $("legend").replaceChildren(metric === "growth" ? `${gapName(gapNow())}간 상승률(%) · ${comparedMonths(gapNow())}` : metric === "peak" ? `고점 대비(%) · ${ym(meta.months[0])} 이후 고점` : `평당가(만원, ${state.basis === "net" ? "전용" : "공급 추정"})${localBreaks ? " · 보이는 단지끼리 비교" : ""}`,
     el("div", {}, ...ramp.map((c) => { const i = el("i"); i.style.background = c; return i; })),
     el("div", { className: "ticks" }, ...breaks.map((b) => el("span", {}, metric === "growth" && b > 0 ? `+${b}` : metric === "peak" && b === 0 ? "고점" : num.format(b)))),
-    el("div", { className: "nd" }, nd, metric === "price" ? "거래 없음" : "거래 부족"));
+    el("div", { className: "nd" }, nd, metric === "price" ? "거래 없음" : "거래 부족", drawn.level === "apt" ? " · 평균 기간을 늘리면 줄어듭니다" : ""));
 }
 map.on("moveend", () => { if (meta && (drawn.level === "emd" || drawn.level === "apt")) draw().catch(fail); });
 

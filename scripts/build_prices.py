@@ -18,6 +18,7 @@ import argparse
 import hashlib
 import json
 import multiprocessing
+import re
 import shutil
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
@@ -28,6 +29,17 @@ from common import APT_GEO, ROOT, SAMPLE, TRADES, EmdFinder, load_regions, month
 OUT = ROOT / "site" / "data" / "prices"
 MIN_GROWTH = 3  # 상승률은 양쪽 기간 모두 비교할 거래가 이만큼 있어야 낸다(app.js와 같은 값)
 RECENT = 24  # 지도·목록용 개월 수. 화면에서 고를 수 있는 평균 기간의 최댓값(app.js의 MAX_PERIOD)과 같다
+
+
+def stamp_assets():
+    """index.html이 부르는 파일 이름에 내용의 지문을 붙인다. 파일이 바뀌면 브라우저가 예전 것을 쓰지 않고 새로 받는다."""
+    page = ROOT / "site" / "index.html"
+    html = page.read_text()
+    for name in ("app.js", "style.css"):
+        mark = hashlib.sha1((page.parent / name).read_bytes()).hexdigest()[:8]
+        html = re.sub(rf'"{re.escape(name)}(\?v=\w+)?"', f'"{name}?v={mark}"', html)
+    if html != page.read_text():
+        page.write_text(html)
 
 
 def recent(series, first):
@@ -214,6 +226,7 @@ def main():
             index[sgg] = [[k, info[0], info[2].rsplit(" ", 1)[0]] for k, info in ordered]
     size += dump(OUT / "apt-index.json", index)
 
+    stamp_assets()
     now = datetime.now(timezone(timedelta(hours=9)))
     # 신고 기한이 30일이라 이번 달과 지난달은 아직 거래가 다 들어오지 않았다
     open_months = [i for i, ym in enumerate(months) if ym >= month_add(f"{now:%Y%m}", -1)]
