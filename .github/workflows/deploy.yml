@@ -1,0 +1,67 @@
+name: 실거래가 갱신과 배포
+
+on:
+  schedule:
+    - cron: "10 19 * * *"   # 매일 한국시간 04:10
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      VWORLD_KEY: ${{ secrets.VWORLD_KEY }}
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      # 실패하면 여기서 멈추고, 사이트는 마지막으로 배포된 상태로 남는다
+      - name: 최근 거래 수집
+        env:
+          DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
+        run: python scripts/collect.py
+
+      # 새로 거래된 단지의 땅 모양. 실패해도 가격 갱신은 계속한다
+      - name: 단지 위치 수집
+        if: env.VWORLD_KEY != ''
+        continue-on-error: true
+        env:
+          VWORLD_DOMAIN: ${{ vars.VWORLD_DOMAIN }}
+        run: python scripts/build_apt_geo.py
+
+      - name: 집계
+        run: python scripts/build_prices.py
+
+      # 매일 바뀌는 최근 달은 커밋하지 않고, 확정된 달만 한 번 저장한다
+      - name: 확정된 달과 단지 위치 저장
+        run: |
+          python scripts/settled.py | xargs -r git add
+          if [ -d site/data/geo/apt ]; then git add site/data/geo/apt; fi
+          if ! git diff --cached --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "확정된 달의 실거래와 단지 위치 저장"
+            git push
+          fi
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4

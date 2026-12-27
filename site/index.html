@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>집값 트래커</title>
+<meta name="description" content="지역과 아파트 단지의 평균 평당 실거래가와 추이를 지도에서 확인합니다.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 1 1 7h2v8h4v-5h2v5h4V7h2z' fill='%23257de0'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<p id="sample" class="sample" hidden><strong>샘플 데이터</strong> 화면 확인용 가짜 숫자입니다. 실제 집값이 아닙니다.</p>
+<div class="app">
+  <aside class="side">
+    <header class="top">
+      <h1><button type="button" id="home">집값 트래커</button></h1>
+      <div class="search">
+        <input id="q" type="search" placeholder="지역 또는 아파트 이름" autocomplete="off" spellcheck="false"
+               role="combobox" aria-label="지역 또는 아파트 검색" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+        <div id="results" class="results" role="listbox" aria-label="검색 결과" hidden></div>
+      </div>
+    </header>
+    <main id="panel" class="panel" aria-live="polite"><p class="muted">불러오는 중…</p></main>
+    <footer class="foot" id="foot"></footer>
+  </aside>
+  <div class="grip" id="grip" role="separator" aria-orientation="vertical" aria-label="사이드바 크기" aria-valuemin="300" tabindex="0" title="끌어서 크기 조절, 두 번 눌러 기본 크기로"></div>
+  <section class="mapwrap" aria-label="지도">
+    <div class="bar">
+      <fieldset class="seg" id="level"><legend>지도 단위</legend>
+        <label><input type="radio" name="level" value="sido" checked><span>시·도</span></label>
+        <label><input type="radio" name="level" value="city"><span>시·군·구</span></label>
+        <label><input type="radio" name="level" value="emd"><span>읍·면·동</span></label>
+        <label id="aptlevel" hidden><input type="radio" name="level" value="apt"><span>단지</span></label>
+      </fieldset>
+      <label class="chk" id="splitwrap" hidden><input type="checkbox" id="split"> 일반구 나누기</label>
+      <label class="sel">지도 색
+        <select id="metric"><option value="price">평당가</option><option value="growth">상승률</option></select>
+      </label>
+      <label class="sel" id="gapwrap" hidden><input id="gap" type="number" min="1" step="1" inputmode="numeric" aria-label="상승률을 계산할 개월 수">개월간 <span id="gapmax"></span></label>
+      <fieldset class="seg" id="basis"><legend>평수 기준</legend>
+        <label title="등기부의 전용면적 기준"><input type="radio" name="basis" value="net" checked><span>전용</span></label>
+        <label title="전용률 75%로 환산한 추정값"><input type="radio" name="basis" value="gross"><span>공급(추정)</span></label>
+      </fieldset>
+      <label class="sel">평균 기간
+        최근 <input id="period" type="number" min="1" max="24" step="1" value="6" inputmode="numeric" aria-label="평균을 낼 개월 수, 1부터 24까지">개월
+      </label>
+      <button type="button" class="reset" id="reset" title="지도, 색, 기간, 사이드바 크기를 처음 상태로 되돌립니다">기본값으로</button>
+    </div>
+    <div class="stage">
+      <div id="map"></div>
+      <p class="hint" id="hint" hidden>지도를 더 확대하면 아파트 단지가 보입니다.</p>
+    </div>
+    <div class="legend" id="legend"></div>
+  </section>
+</div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<script src="app.js" type="module"></script>
+</body>
+</html>
