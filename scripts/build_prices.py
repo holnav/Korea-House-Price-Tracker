@@ -24,7 +24,8 @@ from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 
 import price_index
-from common import APT_GEO, ROOT, SAMPLE, TRADES, EmdFinder, load_regions, month_add, pnu_of, read_month
+from common import (APT_GEO, ROOT, SAMPLE, TRADES, EmdFinder, load_regions, month_add, pnu_of, read_manifest,
+                    read_month)
 
 OUT = ROOT / "site" / "data" / "prices"
 MIN_GROWTH = 3  # 상승률은 양쪽 기간 모두 비교할 거래가 이만큼 있어야 낸다(app.js와 같은 값)
@@ -230,7 +231,9 @@ def main():
     now = datetime.now(timezone(timedelta(hours=9)))
     # 신고 기한이 30일이라 이번 달과 지난달은 아직 거래가 다 들어오지 않았다
     open_months = [i for i, ym in enumerate(months) if ym >= month_add(f"{now:%Y%m}", -1)]
-    dump(OUT / "meta.json", {"months": months, "open": open_months, "updated": f"{now:%Y-%m-%d}",
+    # 화면의 "갱신" 날짜는 빌드한 날이 아니라 가장 최근 달의 거래를 받은 날이다
+    fetched = None if args.sample else read_manifest().get(months[-1])
+    dump(OUT / "meta.json", {"months": months, "open": open_months, "updated": fetched or f"{now:%Y-%m-%d}",
                              "sample": args.sample, "trades": total, "bulk": bulk,
                              "build": int(now.timestamp()), "aptGeo": sorted(p.stem for p in APT_GEO.glob("*.json"))})
     print(f"{'[샘플] ' if args.sample else ''}{months[0]}~{months[-1]} 거래 {total:,}건, "
